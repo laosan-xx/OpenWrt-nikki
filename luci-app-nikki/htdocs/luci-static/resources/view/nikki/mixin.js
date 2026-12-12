@@ -530,6 +530,13 @@ return view.extend({
         o = s.taboption('rule', form.Flag, 'rule', _('Append Rule'));
         o.rmempty = false;
 
+        // 常驻的 HTTP/3 + WebRTC 例外：UDP 443 与 STUN/TURN 端口固定走主组，
+        // 与「Append Rule」里的规则段互不影响，默认开启。
+        o = s.taboption('rule', form.Flag, 'webrtc_rule', _('HTTP/3 + WebRTC via Main Group'));
+        o.description = _('Pin UDP 443 and STUN/TURN ports (3478-3479, 5349, 19302-19309) to the group used by the MATCH rule, so HTTP/3 and WebRTC never leak another exit.');
+        o.default = '1';
+        o.rmempty = false;
+
         o = s.taboption('rule', form.SectionValue, '_rules', form.TableSection, 'rule', _('Edit Rules'));
         o.retain = true;
         o.depends('rule', '1');
