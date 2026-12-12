@@ -1134,11 +1134,3 @@ msgstr ""
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:128
 msgid "procd Config"
 msgstr ""
-
-#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/mixin.js:536
-msgid "HTTP/3 + WebRTC via Main Group"
-msgstr ""
-
-#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/mixin.js:537
-msgid "Pin UDP 443 and STUN/TURN ports (3478-3479, 5349, 19302-19309) to the group used by the MATCH rule, so HTTP/3 and WebRTC never leak another exit."
-msgstr ""

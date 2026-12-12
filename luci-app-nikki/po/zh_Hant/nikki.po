@@ -1141,11 +1141,3 @@ msgstr "使用者名稱"
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:128
 msgid "procd Config"
 msgstr "procd 設定"
-
-#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/mixin.js:536
-msgid "HTTP/3 + WebRTC via Main Group"
-msgstr "HTTP/3 與 WebRTC 走主組"
-
-#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/mixin.js:537
-msgid "Pin UDP 443 and STUN/TURN ports (3478-3479, 5349, 19302-19309) to the group used by the MATCH rule, so HTTP/3 and WebRTC never leak another exit."
-msgstr "把 UDP 443 與 STUN/TURN 埠（3478-3479、5349、19302-19309）固定到 MATCH 規則指向的主組，HTTP/3 與 WebRTC 不會暴露成別的出口 IP。"

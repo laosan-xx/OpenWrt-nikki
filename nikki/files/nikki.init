@@ -186,41 +186,6 @@ start_service() {
 		elif [ "$mixin_file_content" = 1 ]; then
 			ucode -S "$MIXIN_UC" | yq -M -p json -o yaml | yq -M -i eval-all '... comments="" | . as $item ireduce ({}; . * $item ) | .proxies = .nikki-proxies + .proxies | del(.nikki-proxies) | .proxy-groups = .nikki-proxy-groups + .proxy-groups | del(.nikki-proxy-groups) | .rules = .nikki-rules + .rules | del(.nikki-rules) | explode(.)' "$RUN_PROFILE_PATH" "$MIXIN_FILE_PATH" -
 		fi
-		# UDP 里的 HTTP/3 与 WebRTC：把 UDP 443 和 STUN/TURN 的端口固定交回主组。
-		#
-		# 为什么必须在这里、而且与任何开关无关：
-		#   1. 浏览器的 HTTP/3 跑在 UDP 443 上，WebRTC 靠 STUN 探测自己的公网映射
-		#      （3478/3479、TURN over TLS 5349、Google 的 19302-19309），拿到什么地址
-		#      就报给网页。这两类 UDP 一旦落到别的出口，检测站就会把那个出口的 IP
-		#      当成你的 WebRTC / 出口 IP 列出来。
-		#   2. 面板侧的「UDP 独立出口」只在**开启**时才写这条例外，开关一关它就跟着
-		#      停用；而订阅 profile 自己的规则并没有这个概念。所以这里在 mixin 合并
-		#      之后、mihomo -t 校验之前无条件前置一条，让例外常驻。
-		#
-		# 主组名不能写死（换订阅就改名），只能从 rules 末尾的 MATCH,<组> 反推：
-		#   - 拿不到 MATCH、或它指向 DIRECT/REJECT 时整段跳过（那时本来就不经代理）；
-		#   - 组名必须在 proxies/proxy-groups 里真实存在，否则 mihomo 会以
-		#     "rule target not found" 直接起不来 —— 比"WebRTC 走错出口"严重得多；
-		#   - 运行配置里已经有同类例外（面板开着 UDP 独立出口时写的那条一模一样）时
-		#     不再重复前置，避免两条目标不同的例外抢位次。
-		local webrtc_rule
-		config_get_bool webrtc_rule "mixin" "webrtc_rule" 1
-		if [ "$webrtc_rule" = 1 ]; then
-			yq -M -i '
-				([(((.rules // [])[] | select(tag == "!!str") | select(test("^(MATCH|FINAL),"))))] | .[0] // "") as $match
-				| (($match | split(",") | .[1]) // "") as $group
-				| ("AND,((NETWORK,UDP),(DST-PORT,443/3478-3479/5349/19302-19309))," + $group) as $rule
-				| ([((.proxies // [])[] | .name), ((.["proxy-groups"] // [])[] | .name)]) as $known
-				| (($known | any_c(. == $group))
-					and (([(((.rules // [])[] | select(tag == "!!str") | select(test("AND,.*NETWORK,UDP.*DST-PORT"))))] | length) == 0)) as $usable
-				| . as $doc
-				| if ($group != "" and $group != "DIRECT" and $group != "REJECT" and $usable)
-					then .rules = [$rule] + ($doc.rules // [])
-					else .
-					end
-			' "$RUN_PROFILE_PATH" || log "Mixin" "WebRTC rule: failed to apply."
-			log "Mixin" "WebRTC rule: $(yq -M -r '[((.rules // [])[] | select(tag == "!!str") | select(test("AND,.*NETWORK,UDP.*DST-PORT")))] | .[0] // "none"' "$RUN_PROFILE_PATH" 2> /dev/null)"
-		fi
 		if [ "$proxy_enabled" = 1 ]; then
 			if yq -M -e 'has("tun")' "$RUN_PROFILE_PATH" > /dev/null 2>&1; then
 				yq -M -i '(.tun) |= (.auto-route = false | .auto-redirect = false | .auto-detect-interface = false | .disable-icmp-forwarding = true)' "$RUN_PROFILE_PATH"
