@@ -19,7 +19,6 @@ proxy-groups:
 # 首次启动会自动下载 category-ads-all / tiktok / apple / cn_domain / cn_ip
 # ============================================================
 rules:
-  - RULE-SET,category-ads-all,REJECT
   - RULE-SET,tiktok,PROXY
   - RULE-SET,apple,DIRECT
   - RULE-SET,cn_domain,DIRECT

@@ -26,12 +26,9 @@
 #     proxies:
 #       - PROXY
 nikki-rules:
-  - DOMAIN-SUFFIX,todesk.com,DIRECT
-  - DOMAIN-SUFFIX,todesk.cn,DIRECT
-  - DOMAIN-SUFFIX,oray.com,DIRECT
-  - DOMAIN-SUFFIX,sunlogin.com,DIRECT
-  - DOMAIN-SUFFIX,uuyc.163.com,DIRECT
-  - DOMAIN-SUFFIX,nrd.nie.163.com,DIRECT
+  - RULE-SET,category-ads-all,REJECT
+  - DOMAIN-SUFFIX,2026178.xyz,DIRECT
+  - DOMAIN-SUFFIX,163.com,DIRECT
   - DOMAIN-KEYWORD,todesk,DIRECT
   - DOMAIN-KEYWORD,oray,DIRECT
   - DOMAIN-KEYWORD,sunlogin,DIRECT
