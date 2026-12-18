@@ -1,0 +1,173 @@
+name: Auto-Sync
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 自动同步上游：每天 21:11（北京时间，对应 UTC 13:11）
+    - cron: 11 13 * * *
+
+permissions:
+  contents: write
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # 上游同步会带回 .github/workflows/* 的变更，
+          # GITHUB_TOKEN 无权改写 workflow 文件会被 GitHub 拒绝 push，
+          # 必须使用勾选了 repo + workflow 权限的 PAT（secret 名 PUSH_TOKEN）。
+          token: ${{ secrets.PUSH_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Merge upstream
+        env:
+          UPSTREAM_REPO: https://github.com/nikkinikki-org/OpenWrt-nikki.git
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+        run: |
+          set -euo pipefail
+
+          git config --global user.name 'laosan-xx'
+          git config --global user.email 'xxhy1989@gmail.com'
+          git config --global advice.mergeConflict false
+
+          # 添加上游远程（已存在则更新 URL）
+          if git remote get-url upstream > /dev/null 2>&1; then
+            git remote set-url upstream "$UPSTREAM_REPO"
+          else
+            git remote add upstream "$UPSTREAM_REPO"
+          fi
+          git fetch upstream
+
+          # 采用 merge 同步：merge-base 会自动前进，已合并过的内容不会被重复应用，
+          # 手工解决冲突后也不需要额外维护任何同步标记。
+          # 无冲突 → 完成合并并推送；
+          # 有冲突：
+          #   · 冲突文件包含关键文件 → 立即终止，main 保持原样不动，推送 TG 通知等待人工处理；
+          #   · 否则 → 冲突文件采用上游版本解决，继续完成合并并推送。
+          if ! git merge --no-edit upstream/main; then
+            CONFLICTS="$(git diff --name-only --diff-filter=U || true)"
+            echo "::warning::合并存在冲突"
+            echo "$CONFLICTS" | while read -r cf; do echo "  CONFLICT: $cf"; done
+
+            # 关键冲突文件：本项目重点定制的配置，命中则立即终止，main 保持不变
+            PROTECTED_PATHS=(
+              "nikki/files/nikki.conf"
+              "nikki/files/mixin.yaml"
+            )
+
+            PROTECTED_HIT=""
+            while read -r cf; do
+              [ -z "$cf" ] && continue
+              for p in "${PROTECTED_PATHS[@]}"; do
+                if [ "$cf" = "$p" ]; then
+                  PROTECTED_HIT="${PROTECTED_HIT}${cf}"$'\n'
+                  break
+                fi
+              done
+            done <<< "$CONFLICTS"
+
+            if [ -n "$PROTECTED_HIT" ]; then
+              echo "::error::冲突命中关键文件，终止同步，main 保持不变"
+              echo "$PROTECTED_HIT" | while read -r cf; do echo "  PROTECTED: $cf"; done
+              git merge --abort || true
+
+              MSG=$'⚠️ Auto-Sync 上游合并存在关键冲突，已终止同步\n仓库: ${{ github.repository }}\n分支: main\n冲突关键文件:\n'"$PROTECTED_HIT"$'\nmain 未做任何改动，需手动处理:\ngit fetch upstream && git merge upstream/main'
+              curl -s -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
+                --data-urlencode "chat_id=${TG_CHAT_ID}" \
+                --data-urlencode "text=${MSG}" > /dev/null 2>&1 || true
+
+              # 记录冲突文件，交给 job 末尾的 WxPusher 通知步骤
+              printf '%s\n' "$CONFLICTS" > "$RUNNER_TEMP/wxpusher-conflicts.txt" || true
+
+              echo "::error::已推送TG通知，等待人工处理"
+              exit 1
+            fi
+
+            # 其余冲突：采用上游版本解决（theirs = 上游）
+            echo "::notice::冲突文件均为非关键文件，采用上游版本解决"
+            echo "$CONFLICTS" | while read -r cf; do
+              [ -z "$cf" ] && continue
+              echo "  采用上游: $cf"
+              git checkout --theirs -- "$cf"
+              git add -- "$cf"
+            done
+            if git diff --cached --quiet; then
+              echo "::warning::未检测到可解决的冲突，放弃合并"
+              git merge --abort || true
+              printf '%s\n' "$CONFLICTS" > "$RUNNER_TEMP/wxpusher-conflicts.txt" || true
+              echo "::error::合并无法自动解决，main 保持不变"
+              exit 1
+            fi
+            git commit --no-edit
+            echo "::notice::非关键冲突已采用上游版本解决"
+          fi
+          echo "::notice::上游合并完成"
+
+          # 推送合并结果
+          git push origin HEAD
+
+      # 失败时推送 TG 通知，未配置密钥则自动跳过，不影响 CI 结果
+      - name: Notify Telegram On Failure
+        if: ${{ failure() }}
+        continue-on-error: true
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "${TG_BOT_TOKEN:-}" ] || [ -z "${TG_CHAT_ID:-}" ]; then
+            echo "::warning::未配置 TG_BOT_TOKEN 或 TG_CHAT_ID，跳过 TG 通知"
+            exit 0
+          fi
+
+          MSG=$(printf '%s\n' \
+            '⚠️ OpenWrt-nikki 同步失败' \
+            "- 仓库：${GITHUB_REPOSITORY}" \
+            "- 分支：main" \
+            "- 触发：${GITHUB_EVENT_NAME}" \
+            "- 运行：第 ${GITHUB_RUN_ATTEMPT} 次尝试" \
+            "- 日志：${RUN_URL}")
+          curl -s -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TG_CHAT_ID}" \
+            --data-urlencode "text=${MSG}" > /dev/null 2>&1 || true
+
+      # 失败（含合并冲突）时推送 WxPusher，未配置密钥则自动跳过，不影响 CI 结果
+      - name: Notify WxPusher On Failure
+        if: ${{ failure() }}
+        continue-on-error: true
+        env:
+          WXPUSHER_APP_TOKEN: ${{ secrets.WXPUSHER_APP_TOKEN }}
+          WXPUSHER_UIDS: ${{ secrets.WXPUSHER_UIDS }}
+          WXPUSHER_TOPIC_IDS: ${{ secrets.WXPUSHER_TOPIC_IDS }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          SCRIPT="$GITHUB_WORKSPACE/.github/scripts/notify-wxpusher.sh"
+          if [ ! -f "$SCRIPT" ]; then
+            echo "::warning::未找到 notify-wxpusher.sh，跳过 WxPusher 推送"
+            exit 0
+          fi
+
+          CONFLICT_FILE="$RUNNER_TEMP/wxpusher-conflicts.txt"
+          if [ -s "$CONFLICT_FILE" ]; then
+            SUMMARY="⚠️ OpenWrt-nikki 合并冲突"
+            EXTRA=$(printf '\n%s\n\n%s' '**冲突文件**' "$(sed 's/^/- /' "$CONFLICT_FILE")")
+          else
+            SUMMARY="⚠️ OpenWrt-nikki 同步失败"
+            EXTRA=""
+          fi
+
+          MSG=$(printf '%s\n' \
+            '## ⚠️ Auto-Sync 同步失败' \
+            '' \
+            "- 仓库：${GITHUB_REPOSITORY}" \
+            "- 分支：main" \
+            "- 触发：${GITHUB_EVENT_NAME}" \
+            "- 运行：第 ${GITHUB_RUN_ATTEMPT} 次尝试" \
+            "${EXTRA}" \
+            '' \
+            "[点击查看运行日志](${RUN_URL})")
+
+          WXPUSHER_URL="$RUN_URL" bash "$SCRIPT" "$MSG" "$SUMMARY"
